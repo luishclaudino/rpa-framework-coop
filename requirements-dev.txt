@@ -1,0 +1,12 @@
+-r requirements.txt
+pytest>=8.3
+pytest-cov>=5.0
+pytest-mock>=3.14
+pytest-timeout>=2.3
+freezegun>=1.5
+mypy>=1.11
+ruff>=0.6
+types-pywin32>=306; sys_platform == "win32"
+types-pyautogui>=0.9
+types-psutil>=6.0
+build>=1.2

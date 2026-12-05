@@ -1,0 +1,3 @@
+include requirements.txt requirements-dev.txt
+recursive-include rpa_3003/templates *
+global-exclude __pycache__ *.py[cod]

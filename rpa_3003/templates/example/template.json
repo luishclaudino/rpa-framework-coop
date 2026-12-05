@@ -1,0 +1,6 @@
+{
+  "name": "example",
+  "description": "Projeto RPA de exemplo com workflows dev/prd, relatório JSON e navegador opcional",
+  "version": "1.0.0",
+  "runtime_dirs": ["logs", "data/input", "data/output", "data/temp", "tests/fixtures"]
+}

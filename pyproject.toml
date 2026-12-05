@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+norecursedirs = ["projects", ".*", "build", "dist", "*.egg-info"]
+addopts = "-ra --strict-markers -m 'not integration and not gui' --cov=rpa_3003 --cov-report=term-missing --cov-fail-under=85"
+markers = [
+    "integration: requer navegador real ou serviços externos",
+    "gui: requer sessão de desktop interativa",
+    "windows: requer Windows",
+    "performance: medições de tempo",
+]
+timeout = 120
+
+[tool.coverage.run]
+branch = true
+source = ["rpa_3003"]
+omit = ["rpa_3003/templates/example/*"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["rpa_3003"]
+
+[[tool.mypy.overrides]]
+module = ["pywinauto.*", "pyperclip.*", "pdfplumber.*", "reportlab.*", "holidays.*", "win32cred", "win32crypt", "pywintypes", "pytesseract.*", "cv2.*"]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "S", "SIM", "PTH", "RUF", "ANN"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "ANN"]

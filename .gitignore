@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+projects/*/logs/*
+projects/*/data/**/*
+!projects/**/.gitkeep
+projects/*/.rpa3003_*.lock
+projects/*/.deploy_backups/
+projects/*/workflows/.prd_staging_*/
