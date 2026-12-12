@@ -11,6 +11,7 @@ simbólicos nem troca unidades de rede mapeadas pelo caminho UNC (como faz `Path
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import hashlib
 import os
@@ -214,6 +215,30 @@ def _discard(path: Path) -> None:
         log.warning("Não foi possível remover o arquivo temporário {}", path)
 
 
+def _move_over(source: Path, target: Path) -> None:
+    """Move `source` sobre um `target` existente, que só é substituído se a operação der certo.
+
+    No mesmo volume, é uma troca atômica. Entre volumes, a cópia é feita ao lado de `target` e
+    só então trocada; a origem é removida por último.
+    """
+    try:
+        _replace(source, target)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    if is_file_locked(source):  # a origem não poderia ser removida depois da troca
+        raise PermissionError(errno.EACCES, "Arquivo em uso por outro processo", str(source))
+    temporary = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        shutil.copy2(source, temporary)
+        _replace(temporary, target)
+    except BaseException:
+        _discard(temporary)
+        raise
+    source.unlink()
+
+
 def _atomic_write(path: StrPath, data: bytes, operation: str) -> Path:
     """Escrita atômica compartilhada por atomic_write_bytes e atomic_write_text."""
     target = _absolute(path)
@@ -348,6 +373,9 @@ def copy_file(src: StrPath, dst: StrPath, *, overwrite: bool = False) -> Path:
 def move_file(src: StrPath, dst: StrPath, *, overwrite: bool = False) -> Path:
     """Move um arquivo (`shutil.move`), com as mesmas regras de `copy_file`.
 
+    Com `overwrite=True`, o destino existente só é substituído se a movimentação der certo: em
+    caso de falha (ex.: origem aberta por outro programa), o conteúdo anterior é mantido.
+
     Args:
         src: arquivo de origem.
         dst: arquivo de destino ou diretório existente (mantém o nome da origem).
@@ -366,8 +394,9 @@ def move_file(src: StrPath, dst: StrPath, *, overwrite: bool = False) -> Path:
     _ensure_parent(target)
     try:
         if target.exists():
-            target.unlink()
-        shutil.move(source, target)
+            _move_over(source, target)
+        else:
+            shutil.move(source, target)
     except OSError as exc:
         raise _fail(f"Falha ao mover '{source}' para '{target}'", exc, source, target) from exc
     log.debug("move_file: {}", target)

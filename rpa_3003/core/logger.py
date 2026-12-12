@@ -3,7 +3,8 @@
 Formato obrigatório (§10.1): `[YYYY-MM-DD HH:MM:SS] [LEVEL] [nome_script] [linha] [user] mensagem`.
 `LoggerFactory` (Singleton) controla os sinks de console e de arquivo; `setup_logging` e
 `get_logger` são a interface pública. Mensagens ocupam uma única linha (quebras viram `\\n`
-literal) e segredos registrados por `register_secret` são substituídos por `****`.
+literal) e segredos registrados por `register_secret` são substituídos por `****`, inclusive no
+traceback anexado.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import logging
 import sys
 import threading
 import time
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Final
@@ -24,7 +26,7 @@ from loguru import logger
 from rpa_3003.core.exceptions import ConfigError
 
 if TYPE_CHECKING:
-    from loguru import Logger, Record
+    from loguru import Logger, Record, RecordException
 
 __all__ = [
     "DEFAULT_FILE_PREFIX",
@@ -107,14 +109,30 @@ def clear_secrets() -> None:
 
 
 def _mask_secrets(message: str) -> str:
-    """Substitui cada segredo registrado por `****` (os mais longos primeiro)."""
+    """Substitui cada segredo registrado por `****` (os mais longos primeiro).
+
+    Cobre também a forma escapada por `repr()`, usada por `KeyError` e listas de argumentos."""
     with _secrets_lock:
         if not _secrets:
             return message
-        ordered = sorted(_secrets, key=len, reverse=True)
-    for secret in ordered:
-        message = message.replace(secret, _MASK_TEXT)
+        forms = {form for secret in _secrets for form in (secret, repr(secret)[1:-1])}
+    for form in sorted(forms, key=len, reverse=True):
+        message = message.replace(form, _MASK_TEXT)
     return message
+
+
+def _masked_traceback(exception: RecordException) -> str | None:
+    """Traceback com os segredos mascarados; None se ele não expõe nenhum segredo."""
+    if exception.value is None or not _secrets:
+        return None
+    text = "".join(traceback.format_exception(*exception))
+    shown = text
+    if exception.traceback is not None:
+        # O loguru (backtrace=True) exibe também os frames acima do ponto de captura.
+        shown += "".join(traceback.format_stack(exception.traceback.tb_frame))
+    if _mask_secrets(shown) == shown:
+        return None
+    return _mask_secrets(text).rstrip("\n")
 
 
 def cleanup_old_logs(
@@ -389,10 +407,18 @@ class LoggerFactory:
 
 def _patch_record(record: Record) -> None:
     """Patcher global: substitui '\\r\\n', '\\n', '\\r' da mensagem por '\\\\n' literal e cada
-    segredo registrado por '****'; garante record['extra'].setdefault('user', default_user)."""
+    segredo registrado por '****'; garante record['extra'].setdefault('user', default_user).
+
+    Se o traceback da exceção expõe um segredo, ele é anexado já mascarado à mensagem e
+    record['exception'] vira None, para que nenhum sink formate o original."""
     message = _mask_secrets(record["message"])
     if "\n" in message or "\r" in message:
         message = message.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n")
+    exception = record["exception"]
+    masked = _masked_traceback(exception) if exception is not None else None
+    if masked is not None:
+        message = f"{message}\n{masked}"
+        record["exception"] = None
     record["message"] = message
 
     extra = record["extra"]

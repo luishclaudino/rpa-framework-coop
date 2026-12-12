@@ -203,8 +203,9 @@ except requests.Timeout as exc:
     raise RPASystemError(f"API de cadastro sem resposta para o CNPJ {cnpj}") from exc
 ```
 
-Nunca coloque senha ou dado sensível na mensagem de uma exceção. O mascaramento do log vale
-para a mensagem do registro, mas não para o traceback anexado (veja [Logging](05-logging.md)).
+Nunca coloque senha ou dado sensível na mensagem de uma exceção. O log mascara os segredos
+registrados, inclusive no traceback (veja [Logging](05-logging.md)), mas `context.error` mantém o
+texto original: um e-mail montado no `on_error.py` levaria a senha.
 
 ### Como o `failed_step` é definido
 
@@ -316,6 +317,8 @@ Por padrão, só uma execução por projeto e ambiente roda de cada vez:
   `5`. Nesse caso não há rodapé `Execução finalizada`.
 - Se o dono morreu (processo encerrado pelo Agendador, queda de energia), o lock é considerado
   obsoleto: é removido com `WARNING` `Lock obsoleto removido: <caminho>`, e a execução segue.
+  Um lock vazio ou corrompido só é considerado obsoleto depois de cerca de 1 s, porque outro
+  processo pode tê-lo criado naquele instante.
 - `dev` e `prd` têm locks diferentes: podem rodar ao mesmo tempo.
 - `--allow-concurrent` desliga o lock da execução. Use só quando o robô for seguro para
   execuções paralelas (cada uma grava arquivos próprios, por exemplo, usando o `run_id` no nome).

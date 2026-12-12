@@ -95,9 +95,14 @@ def _zone(tz: str | None) -> ZoneInfo:
         raise ConfigError(f"Fuso horário inválido: '{name}'") from exc
 
 
+def _as_date(value: date) -> date:
+    """Só a data: `datetime` é subclasse de `date`, mas nunca é igual a uma `date`."""
+    return value.date() if isinstance(value, datetime) else value
+
+
 def _holiday_set(holidays: Iterable[date] | None) -> frozenset[date]:
     """Conjunto imutável dos feriados informados."""
-    return frozenset(holidays or ())
+    return frozenset(_as_date(holiday) for holiday in holidays or ())
 
 
 def now(tz: str | None = None) -> datetime:
@@ -220,7 +225,7 @@ def is_business_day(value: date, holidays: Iterable[date] | None = None) -> bool
     Returns:
         True se for dia útil.
     """
-    return not is_weekend(value) and value not in _holiday_set(holidays)
+    return not is_weekend(value) and _as_date(value) not in _holiday_set(holidays)
 
 
 def _step_business_days(value: date, days: int, holidays: frozenset[date]) -> date:
@@ -230,7 +235,7 @@ def _step_business_days(value: date, days: int, holidays: frozenset[date]) -> da
     remaining = abs(days)
     while remaining:
         current += step
-        if not is_weekend(current) and current not in holidays:
+        if not is_weekend(current) and _as_date(current) not in holidays:
             remaining -= 1
     return current
 
@@ -238,7 +243,8 @@ def _step_business_days(value: date, days: int, holidays: frozenset[date]) -> da
 def add_business_days(value: date, days: int, holidays: Iterable[date] | None = None) -> date:
     """Soma (ou subtrai, se negativo) dias úteis a uma data.
 
-    Com `days == 0`, devolve `value` se for dia útil; senão, o próximo dia útil.
+    Com `days == 0`, devolve `value` se for dia útil; senão, o próximo dia útil. Um `datetime`
+    mantém o horário e o fuso.
 
     Args:
         value: data de partida.
@@ -283,7 +289,7 @@ def previous_business_day(value: date, holidays: Iterable[date] | None = None) -
 
 
 def business_days_between(start: date, end: date, holidays: Iterable[date] | None = None) -> int:
-    """Conta os dias úteis no intervalo `(start, end]`.
+    """Conta os dias úteis no intervalo `(start, end]` (o horário de um `datetime` é ignorado).
 
     Args:
         start: início (exclusivo).
@@ -293,6 +299,7 @@ def business_days_between(start: date, end: date, holidays: Iterable[date] | Non
     Returns:
         Quantidade de dias úteis; negativa quando `start > end` (intervalo `(end, start]`).
     """
+    start, end = _as_date(start), _as_date(end)
     if start > end:
         return -business_days_between(end, start, holidays)
     holiday_set = _holiday_set(holidays)

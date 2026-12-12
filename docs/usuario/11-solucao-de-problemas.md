@@ -55,6 +55,7 @@ primeiro. Um erro nessa fase sai no log como `Falha ao carregar step 'workflows.
 |---|---|---|
 | `Projeto já em execução (pid=..., início=...)` e código `5` | Outra execução viva no mesmo projeto e ambiente, ou um deploy em andamento | Espere. Se o processo estiver travado, encerre-o (o PID está na mensagem); a próxima execução remove o lock obsoleto |
 | `Lock obsoleto removido: ...` (`WARNING`) | A execução anterior morreu sem remover o lock | Nada; é informativo. Investigue por que a anterior morreu |
+| `Não foi possível remover o lock obsoleto ...` e código `1` | O dono do lock morreu, mas outro programa mantém o arquivo aberto ou a conta atual não pode apagá-lo | Feche o programa ou apague o `.rpa3003_<env>.lock` com uma conta que tenha permissão |
 | Rodapé com `status=system_error` e `failed_step=orchestrate` | A exceção nasceu no próprio `main.py`, fora de um step | Veja o traceback; mova lógica do `main.py` para steps |
 | `exit_code=1` mas o `on_error` não fez o que devia | O `on_error` também falhou (procure `Falha no step 'on_error'`) | Corrija o `on_error`; a falha dele não muda o código original |
 | O robô "não faz nada" em `prd` | Rodou em `dev` (o padrão) | Passe `--env prd`; confira `env=` no cabeçalho do log |

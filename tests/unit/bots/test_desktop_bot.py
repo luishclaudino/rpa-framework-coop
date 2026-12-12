@@ -388,6 +388,54 @@ def test_type_text_warns_when_restore_fails(
     assert any("não restaurada" in line for line in read_log_lines(tmp_path))
 
 
+def test_type_text_sensitive_clears_clipboard_that_could_not_be_read(
+    bot: DesktopBot, fakes: SimpleNamespace
+) -> None:
+    fakes.pyperclip.paste.side_effect = RuntimeError("área ocupada")
+
+    bot.type_text(SECRET, sensitive=True, use_clipboard=True)
+
+    assert fakes.pyperclip.copy.call_args_list == [call(SECRET), call("")]
+
+
+def test_type_text_sensitive_clears_clipboard_when_paste_fails(
+    bot: DesktopBot, fakes: SimpleNamespace
+) -> None:
+    fakes.pyperclip.paste.side_effect = RuntimeError("área ocupada")
+    fakes.pyautogui.hotkey.side_effect = RuntimeError("teclado travado")
+
+    with pytest.raises(DesktopError, match="Falha ao colar o texto"):
+        bot.type_text(SECRET, sensitive=True, use_clipboard=True)
+
+    assert fakes.pyperclip.copy.call_args_list[-1] == call("")
+
+
+def test_type_text_retries_the_clipboard_restore(
+    bot: DesktopBot, fakes: SimpleNamespace, tmp_path: Path, read_log_lines: ReadLines
+) -> None:
+    """A área de transferência ocupada por um instante não pode deixar a senha nela."""
+    setup_logging(tmp_path, console=False)
+    fakes.pyperclip.copy.side_effect = [None, RuntimeError("ocupada"), None]
+
+    bot.type_text(SECRET, sensitive=True, use_clipboard=True)
+
+    assert fakes.pyperclip.copy.call_args_list[-1] == call("conteúdo original")
+    assert read_log_lines(tmp_path) == []
+
+
+def test_type_text_sensitive_reports_secret_left_in_clipboard(
+    bot: DesktopBot, fakes: SimpleNamespace, tmp_path: Path, read_log_lines: ReadLines
+) -> None:
+    setup_logging(tmp_path, console=False)
+    fakes.pyperclip.copy.side_effect = [None, *[RuntimeError("bloqueada")] * 3]
+
+    bot.type_text(SECRET, sensitive=True, use_clipboard=True)
+
+    [line] = read_log_lines(tmp_path)
+    assert "[ERROR]" in line and "ainda pode conter o texto sensível" in line
+    assert SECRET not in line
+
+
 def test_type_text_sensitive_logs_mask(
     bot: DesktopBot, fakes: SimpleNamespace, tmp_path: Path, read_log_lines: ReadLines
 ) -> None:

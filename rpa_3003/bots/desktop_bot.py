@@ -52,6 +52,8 @@ _BACKENDS: Final[tuple[str, ...]] = ("uia", "win32")
 _PER_MONITOR_DPI_AWARE: Final[int] = 2  # PROCESS_PER_MONITOR_DPI_AWARE
 _E_ACCESSDENIED: Final[int] = -2147024891  # 0x80070005: DPI awareness já definida no processo
 _CLIPBOARD_SETTLE_S: Final[float] = 0.15  # tempo para o aplicativo colar antes da restauração
+_CLIPBOARD_RESTORE_ATTEMPTS: Final[int] = 3
+_CLIPBOARD_RETRY_DELAY_S: Final[float] = 0.2
 _WINDOW_STATE: Final[str] = "exists visible"
 _MASK: Final[str] = "****"
 _PIP_NAMES: Final[dict[str, str]] = {"cv2": "opencv-python"}
@@ -504,8 +506,9 @@ class DesktopBot:
         """RF-032: use_clipboard None → automático (True se algum caractere não ASCII).
 
         Pela área de transferência, o texto é colado com `ctrl+v` e o conteúdo anterior é
-        restaurado em seguida. Com `sensitive=True`, o log registra `****` e o texto é
-        registrado como segredo (`register_secret`).
+        restaurado em seguida. Com `sensitive=True`, o log registra `****`, o texto é
+        registrado como segredo (`register_secret`) e a área de transferência é limpa quando o
+        conteúdo anterior não pôde ser lido.
 
         Args:
             text: texto a digitar.
@@ -534,10 +537,25 @@ class DesktopBot:
             self._gui("colar o texto", "hotkey", "ctrl", "v")
             time.sleep(_CLIPBOARD_SETTLE_S)
         finally:
-            if previous is not None:
-                try:
-                    self.set_clipboard(previous)
-                except DesktopError as exc:
+            if previous is not None or sensitive:
+                self._restore_clipboard(previous or "", sensitive=sensitive)
+
+    def _restore_clipboard(self, content: str, *, sensitive: bool) -> None:
+        """Devolve `content` à área de transferência, insistindo se outro programa a ocupar."""
+        for attempt in range(1, _CLIPBOARD_RESTORE_ATTEMPTS + 1):
+            try:
+                self.set_clipboard(content)
+                return
+            except DesktopError as exc:
+                if attempt < _CLIPBOARD_RESTORE_ATTEMPTS:
+                    time.sleep(_CLIPBOARD_RETRY_DELAY_S)
+                elif sensitive:
+                    log.error(
+                        "Área de transferência não restaurada; ela ainda pode conter o texto "
+                        "sensível: {}",
+                        exc,
+                    )
+                else:
                     log.warning("Área de transferência não restaurada: {}", exc)
 
     def press(self, key: str, *, presses: int = 1, interval_s: float = 0.05) -> None:

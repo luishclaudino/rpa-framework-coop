@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from freezegun import freeze_time
@@ -607,6 +608,85 @@ def test_credential_password_is_masked(tmp_path: Path, read_log_lines: ReadLines
     assert "S3nh@Forte" not in content
     assert "S3nh@Forte" not in repr(cred)
     assert "S3nh@Forte" not in str(cred)
+
+
+def _fail_login(password: str) -> None:
+    try:
+        raise ConnectionError(f"401 para ana:{password}")
+    except ConnectionError as exc:
+        raise RuntimeError(f"login recusado com {password}") from exc
+
+
+def test_secret_in_exception_is_masked_in_traceback(
+    tmp_path: Path, read_log_lines: ReadLines, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup_logging(tmp_path, user="ana", console=True)
+    password = "S3nh@Forte"
+    register_secret(password)
+    try:
+        _fail_login(password)
+    except RuntimeError as exc:
+        get_logger().opt(exception=exc).error("Falha no step 'login': {}", exc)
+    lines = read_log_lines(tmp_path)
+    assert lines[0].endswith("[ana] Falha no step 'login': login recusado com ****")
+    assert lines[1] == "Traceback (most recent call last):"
+    assert "ConnectionError: 401 para ana:****" in lines  # a causa encadeada também é mascarada
+    assert "The above exception was the direct cause of the following exception:" in lines
+    assert any("in _fail_login" in line for line in lines)  # o diagnóstico continua útil
+    assert lines[-1] == "RuntimeError: login recusado com ****"
+    assert password not in "\n".join(lines) + capsys.readouterr().err
+
+
+def test_secret_escaped_by_repr_is_masked_in_traceback(
+    tmp_path: Path, read_log_lines: ReadLines
+) -> None:
+    """`KeyError` e listas de argumentos exibem `repr(senha)`, que escapa a barra invertida."""
+    setup_logging(tmp_path, console=False)
+    password = "dom\\S3nha"
+    register_secret(password)
+    try:
+        raise KeyError(password)
+    except KeyError:
+        get_logger().exception("falhou")
+    lines = read_log_lines(tmp_path)
+    assert lines[-1] == "KeyError: '****'"
+
+
+def test_secret_in_stdlib_logging_traceback_is_masked(
+    tmp_path: Path, read_log_lines: ReadLines
+) -> None:
+    setup_logging(tmp_path, console=False)
+    password = "S3nh@Forte"
+    register_secret(password)
+    try:
+        raise RuntimeError(f"proxy http://ana:{password}@proxy")
+    except RuntimeError:
+        logging.getLogger("urllib3").exception("erro de proxy")
+    lines = read_log_lines(tmp_path)
+    assert lines[-1] == "RuntimeError: proxy http://ana:****@proxy"
+
+
+def test_traceback_without_secret_keeps_the_native_format(tmp_path: Path) -> None:
+    """Sem segredo exposto, o traceback continua com o loguru (inclusive em outros sinks)."""
+    setup_logging(tmp_path, console=False)
+    register_secret("S3nh@Forte")
+    records: list[Any] = []
+    handler = loguru_logger.add(lambda message: records.append(message.record))
+    try:
+        raise ValueError("valor ruim")
+    except ValueError:
+        get_logger().exception("falhou")
+    finally:
+        loguru_logger.remove(handler)
+    assert records[0]["message"] == "falhou"
+    assert isinstance(records[0]["exception"].value, ValueError)
+
+
+def test_exception_option_outside_except_block(tmp_path: Path, read_log_lines: ReadLines) -> None:
+    setup_logging(tmp_path, console=False)
+    register_secret("S3nh@Forte")
+    get_logger().opt(exception=True).error("sem exceção ativa")
+    assert read_log_lines(tmp_path)[0].endswith("sem exceção ativa")
 
 
 def test_short_secrets_are_ignored(tmp_path: Path, read_log_lines: ReadLines) -> None:

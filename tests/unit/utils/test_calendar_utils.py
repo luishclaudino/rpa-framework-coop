@@ -129,6 +129,35 @@ def test_add_business_days_accepts_generator_of_holidays() -> None:
     assert cal.add_business_days(date(2026, 11, 20), 1, holidays=holidays) == date(2026, 11, 24)
 
 
+def test_datetime_respects_holidays() -> None:
+    """`datetime` é subclasse de `date`, mas nunca é igual a um: o feriado não pode ser ignorado."""
+    feriados = cal.brazil_holidays(2026)
+    vespera = datetime(2026, 12, 24, 9, 30, tzinfo=SAO_PAULO)
+    assert not cal.is_business_day(vespera + timedelta(days=1), feriados)
+    assert cal.add_business_days(vespera, 1, feriados) == datetime(
+        2026, 12, 28, 9, 30, tzinfo=SAO_PAULO
+    )
+    assert cal.add_business_days(vespera + timedelta(days=1), 0, feriados) == datetime(
+        2026, 12, 28, 9, 30, tzinfo=SAO_PAULO
+    )
+    assert cal.next_business_day(vespera, feriados).day == 28
+    assert cal.previous_business_day(datetime(2026, 12, 28, 9), feriados).day == 24
+
+
+def test_holidays_informed_as_datetime() -> None:
+    natal = [datetime(2026, 12, 25)]
+    assert not cal.is_business_day(date(2026, 12, 25), natal)
+    assert cal.add_business_days(date(2026, 12, 24), 1, natal) == date(2026, 12, 28)
+
+
+def test_business_days_between_ignores_the_time_of_day() -> None:
+    feriados = cal.brazil_holidays(2026)
+    manha, tarde = datetime(2026, 12, 23, 9), datetime(2026, 12, 28, 17)
+    assert cal.business_days_between(manha, tarde, feriados) == 2  # dias 24 e 28
+    assert cal.business_days_between(date(2026, 12, 23), tarde, feriados) == 2
+    assert cal.business_days_between(tarde, date(2026, 12, 23), feriados) == -2
+
+
 def test_next_and_previous_business_day() -> None:
     assert cal.next_business_day(date(2026, 11, 20)) == date(2026, 11, 23)
     assert cal.next_business_day(date(2026, 11, 23)) == date(2026, 11, 24)  # estritamente depois

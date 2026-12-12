@@ -38,7 +38,7 @@ filesystem_utils.move_file(planilha, destino, overwrite=True)
 | `list_files(directory, pattern="*", *, recursive=False, include_dirs=False) -> list[Path]` | Lista ordenada; diretório inexistente é erro |
 | `get_latest_file(directory, pattern="*") -> Path \| None` | Arquivo mais recente (por data de modificação) |
 | `copy_file(src, dst, *, overwrite=False) -> Path` | Copia com metadados; `dst` pode ser um diretório existente. Destino existente sem `overwrite`: erro |
-| `move_file(src, dst, *, overwrite=False) -> Path` | Move, com as mesmas regras |
+| `move_file(src, dst, *, overwrite=False) -> Path` | Move, com as mesmas regras. Se a movimentação falhar (origem aberta em outro programa), o destino existente é mantido |
 | `delete_file(path, *, missing_ok=True) -> bool` | Remove (inclusive somente leitura); `False` se não existia |
 | `copy_dir(src, dst, *, overwrite=False) -> Path` | Copia uma árvore; `overwrite` mescla com o destino |
 | `delete_dir(path, *, missing_ok=True) -> bool` | Remove uma árvore, inclusive arquivos somente leitura |
@@ -152,7 +152,8 @@ Criar ZIP com senha não é suportado (limitação da biblioteca padrão). Exce�
 ## `calendar_utils`: datas e dias úteis
 
 O fuso padrão vem de `RPA3003_TIMEZONE` (`America/Sao_Paulo`). Dia útil é de segunda a sexta,
-excluindo **só** os feriados passados explicitamente.
+excluindo **só** os feriados passados explicitamente. As funções de dias úteis aceitam `date` ou
+`datetime` (como o devolvido por `now()`); o horário não influencia a contagem.
 
 ```python
 feriados = calendar_utils.brazil_holidays(2026, state="SP")

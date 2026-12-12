@@ -94,7 +94,9 @@ Dicas para imagens de referência estáveis:
 `type_text` digita tecla a tecla quando o texto é ASCII. Com algum caractere não ASCII (acentos,
 `ç`), usa a área de transferência automaticamente: copia, cola com `ctrl+v` e restaura o conteúdo
 anterior. Force um modo com `use_clipboard=True`/`False`. Com `sensitive=True`, o log mostra
-`****` e o texto é registrado no mascaramento.
+`****`, o texto é registrado no mascaramento e a área de transferência é limpa se o conteúdo
+anterior não pôde ser lido. Se a limpeza falhar (outro programa ocupando a área de transferência),
+o log registra `ERROR` avisando que o texto sensível ainda pode estar nela.
 
 ## Tela e área de transferência
 

@@ -95,7 +95,7 @@ do Brasil**; identificadores em **inglês**. Converse com o usuário em portugu�
 - `mypy --strict` e ruff `E,F,W,I,N,UP,B,S,SIM,PTH,RUF,ANN`, linha de 100. Se uma assinatura
   do PRD conflitar com o lint, mantenha a assinatura e use `# noqa: <regra>` com o motivo.
 - Segurança: nenhuma senha em código, log, exceção ou argumento de CLI. Registre segredos com
-  `register_secret` para o mascaramento do log. Lembre que o traceback não é mascarado.
+  `register_secret` para o mascaramento do log (mensagem e traceback; `context.error` não é mascarado).
 
 ## Receitas
 

@@ -97,6 +97,10 @@ _LEVEL_CHOICES: Final[tuple[str, ...]] = (
     "CRITICAL",
 )
 _LOCK_CREATE_TIME_TOLERANCE_S: Final[float] = 1.0
+_LOCK_READ_ATTEMPTS: Final[int] = 10  # espera por um lock recém-criado, ainda sem conteúdo
+_LOCK_READ_DELAY_S: Final[float] = 0.1
+_LOCK_REMOVE_ATTEMPTS: Final[int] = 3
+_LOCK_REMOVE_DELAY_S: Final[float] = 0.2
 
 log = get_logger()
 
@@ -520,19 +524,21 @@ class ProjectLock:
         """os.open(O_CREAT|O_EXCL|O_WRONLY). Se existir: lê o JSON; processo vivo com mesmo
         create_time (tolerância 1 s) → ProjectLockedError `Projeto já em execução (pid=<pid>,
         início=<started_at>)`; caso contrário (ou JSON inválido) remove, registra WARNING
-        'Lock obsoleto removido: <path>' e tenta novamente uma vez."""
+        'Lock obsoleto removido: <path>' e tenta novamente uma vez.
+
+        Um arquivo sem JSON válido pode ser um lock que outro processo acabou de criar e ainda
+        não gravou: só é considerado obsoleto se continuar assim por cerca de 1 s."""
         if not self.enabled or self._acquired:
             return
         if self._try_create():
             return
-        owner = self._read_owner()
+        owner = self._wait_owner()
         if owner is not None and _owner_alive(owner):
             raise self._locked_error(owner)
-        with contextlib.suppress(FileNotFoundError):
-            self.path.unlink()
-        log.warning("Lock obsoleto removido: {}", self.path)
+        if self._remove_stale(owner):
+            log.warning("Lock obsoleto removido: {}", self.path)
         if not self._try_create():
-            raise self._locked_error(self._read_owner())
+            raise self._locked_error(self._wait_owner())
 
     def release(self) -> None:
         """Remove o arquivo se pertencer ao PID atual; idempotente; nunca lança."""
@@ -579,6 +585,39 @@ class ProjectLock:
             raise RPASystemError(f"Não foi possível gravar o lock {self.path}: {exc}") from exc
         self._acquired = True
         return True
+
+    def _wait_owner(self) -> _LockOwner | None:
+        """Lê o dono, esperando um lock recém-criado receber o conteúdo; None se o arquivo
+        deixar de existir ou continuar inválido."""
+        for _ in range(_LOCK_READ_ATTEMPTS):
+            owner = self._read_owner()
+            if owner is not None or not self.path.exists():
+                return owner
+            time.sleep(_LOCK_READ_DELAY_S)
+        return None
+
+    def _remove_stale(self, judged: _LockOwner | None) -> bool:
+        """Remove o lock avaliado como obsoleto; False se ele já não existir.
+
+        O dono é relido logo antes de cada tentativa: se outro processo recuperou o lock
+        primeiro, o arquivo já é dele (ProjectLockedError). No Windows, a remoção falha com
+        PermissionError enquanto outro processo estiver com o arquivo aberto."""
+        for attempt in range(1, _LOCK_REMOVE_ATTEMPTS + 1):
+            current = self._read_owner()
+            if current != judged and self.path.exists():
+                raise self._locked_error(current)
+            try:
+                self.path.unlink()
+                return True
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                if attempt == _LOCK_REMOVE_ATTEMPTS:
+                    raise RPASystemError(
+                        f"Não foi possível remover o lock obsoleto {self.path}: {exc}"
+                    ) from exc
+            time.sleep(_LOCK_REMOVE_DELAY_S)
+        return False
 
     def _read_owner(self) -> _LockOwner | None:
         """Lê o dono do lock; None se o arquivo não existir ou tiver conteúdo inválido."""

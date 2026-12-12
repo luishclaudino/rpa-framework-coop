@@ -330,9 +330,14 @@ def _write_manifest(backup_path: Path, plan: DeployPlan, user: str, moment: date
     os.replace(temporary, destination)  # noqa: PTH105 - troca atômica (convenção do framework)
 
 
-def _rollback(target_dir: Path, backup_path: Path, *, swapped: bool, moved: bool) -> None:
-    """Desfaz a troca: remove o `prd` novo e devolve o backup ao lugar de `prd`."""
-    if swapped and target_dir.exists():
+def _rollback(target_dir: Path, backup_path: Path, *, had_target: bool) -> None:
+    """Desfaz a troca: remove o `prd` novo e devolve o backup ao lugar de `prd`.
+
+    O ponto em que a troca parou é lido do disco, e não de variáveis: um Ctrl+C pode chegar
+    entre o rename e a atribuição seguinte. Se havia um `prd` e o backup não existe, a versão
+    anterior ainda está no lugar e nada é removido."""
+    moved = backup_path.exists()
+    if target_dir.exists() and (moved or not had_target):
         shutil.rmtree(target_dir)
     if moved:
         _rename(backup_path, target_dir)
@@ -353,7 +358,7 @@ def apply_deploy(plan: DeployPlan, *, backup: bool = True, user: str | None = No
     5. validate_project_structure(root) após a troca; qualquer problema → rollback.
     6. Rollback (falha nos passos 4 a 5): remove prd parcial, renomeia backup_path de volta para
        prd, remove staging e lança DeployError('Falha no deploy; workflows/prd restaurado: <erro>')
-       com `from exc`.
+       com `from exc`. Ctrl+C e SystemExit também fazem rollback, mas seguem sem conversão.
     7. Sucesso: grava backup_path/deploy.json ({'deployed_at', 'user', 'framework_version',
        'prune', 'changes': [{'path', 'action', 'source_sha256', 'target_sha256'}]}); se
        backup=False remove backup_path; prune_backups(root); log INFO 'Deploy concluído | ...'.
@@ -383,29 +388,29 @@ def apply_deploy(plan: DeployPlan, *, backup: bool = True, user: str | None = No
                 raise DeployError(f"Falha ao preparar o deploy: {exc}") from exc
 
             backup_path = _new_backup_path(paths.root, started_at)
-            moved = swapped = False
+            had_target = target_dir.exists()
             try:
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
-                if target_dir.exists():
+                if had_target:
                     _rename(target_dir, backup_path)
-                    moved = True
                 _rename(staging, target_dir)
-                swapped = True
                 problems = validate_project_structure(paths.root)
                 if problems:
                     raise DeployError("estrutura inválida após a troca: " + "; ".join(problems))
-            except (OSError, DeployError) as exc:
+            except BaseException as exc:
                 try:
-                    _rollback(target_dir, backup_path, swapped=swapped, moved=moved)
+                    _rollback(target_dir, backup_path, had_target=had_target)
                 except OSError as rollback_exc:
                     raise DeployError(
                         "Falha no deploy e na restauração automática de workflows/prd; "
                         f"restaure manualmente a partir de {backup_path}: {rollback_exc}"
                     ) from exc
+                if not isinstance(exc, Exception):  # Ctrl+C ou SystemExit
+                    log.warning("Deploy interrompido; workflows/prd restaurado")
+                    raise
                 raise DeployError(f"Falha no deploy; workflows/prd restaurado: {exc}") from exc
 
-            if not moved:
-                backup_path.mkdir(parents=True, exist_ok=True)
+            backup_path.mkdir(parents=True, exist_ok=True)  # sem prd anterior, só o deploy.json
             try:
                 _write_manifest(backup_path, plan, user_name, started_at)
             except OSError as exc:

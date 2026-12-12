@@ -149,7 +149,9 @@ classDiagram
   substituem esses dois pontos.
 - `screenshot` detecta captura inteiramente preta (sessão bloqueada) e lança `DesktopError`.
 - `type_text` decide entre `pyautogui.write` e a área de transferência (texto não ASCII),
-  restaurando o conteúdo anterior do clipboard.
+  restaurando o conteúdo anterior do clipboard (`_restore_clipboard`, até 3 tentativas). Com
+  `sensitive=True`, a área de transferência é limpa mesmo se o conteúdo anterior não pôde ser
+  lido, e uma restauração sem sucesso é registrada em `ERROR`, porque o texto continua lá.
 
 ## `cli.py`
 

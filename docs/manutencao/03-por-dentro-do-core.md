@@ -95,12 +95,15 @@ sink com `rotation="00:00"`, `retention=_safe_retention`, `enqueue=True`, `backt
 1. `_mask_secrets(record["message"])`: substitui cada segredo (os mais longos primeiro, para não
    deixar pedaços de um segredo que contém outro) por `****`;
 2. troca `\r\n`, `\n` e `\r` da mensagem por `\n` literal;
-3. garante `extra["user"]` (o padrão da fábrica, se ausente ou vazio) e o sanitiza.
+3. se o traceback da exceção (`logger.exception`, `logger.opt(exception=...)`) expõe um segredo,
+   anexa à mensagem o traceback já mascarado e zera `record["exception"]` (`_masked_traceback`);
+4. garante `extra["user"]` (o padrão da fábrica, se ausente ou vazio) e o sanitiza.
 
-Só `record["message"]` é tratado. O traceback que o loguru anexa (`logger.exception`,
-`logger.opt(exception=...)`) não passa pelo patcher: uma senha na **mensagem de uma exceção**
-aparece na última linha do traceback. Corrigir isso exige formatar o traceback num `format`
-próprio ou num sink customizado. Veja [Limitações](09-limitacoes-e-pendencias.md).
+O passo 3 existe porque o loguru só formata a exceção dentro de cada sink, depois do patcher. O
+texto vem do módulo `traceback` da biblioteca padrão, então perde dois detalhes do formato do
+loguru: os frames acima do ponto de captura e as cores no console. Sem segredo exposto, o registro
+não é alterado e o loguru formata a exceção normalmente. O mascaramento cobre também a forma que
+`repr()` dá ao segredo (barras invertidas e aspas escapadas), usada por `KeyError`.
 
 ### Retenção e rotação
 
@@ -195,9 +198,16 @@ O `WorkflowResult.error_message` é `str(error)` ou, se vazio, o nome do tipo.
 
 - `_try_create`: `os.open(path, O_CREAT | O_EXCL | O_WRONLY)` e grava o JSON `{"pid",
   "create_time", "started_at", "user"}`.
-- Se já existe: `_read_owner` lê o JSON (inválido conta como obsoleto) e `_owner_alive` confere
-  `psutil.pid_exists` e o `create_time` (tolerância de 1 s). Vivo: `ProjectLockedError`.
-  Obsoleto: remove, registra `Lock obsoleto removido` e tenta criar **uma** vez mais.
+- Se já existe: `_wait_owner` lê o JSON e `_owner_alive` confere `psutil.pid_exists` e o
+  `create_time` (tolerância de 1 s). Vivo: `ProjectLockedError`. Obsoleto: remove, registra
+  `Lock obsoleto removido` e tenta criar **uma** vez mais.
+- Um arquivo sem JSON válido pode ser um lock recém-criado: entre o `os.open` e a gravação do
+  JSON ele está vazio. Por isso `_wait_owner` relê por até ~1 s antes de considerá-lo obsoleto.
+- `_remove_stale` relê o dono logo antes do `unlink`: se outro processo recuperou o lock primeiro,
+  o arquivo já é dele e a resposta é `ProjectLockedError`. Se a remoção falhar 3 vezes (arquivo
+  aberto por outro programa ou sem permissão), `RPASystemError`. Entre a releitura e o `unlink`
+  ainda há uma janela de microssegundos, só para locks obsoletos; fechá-la exigiria um lock do
+  sistema operacional no lugar do arquivo da ADR-07.
 - `release` só remove o arquivo se o PID gravado for o atual, e nunca lança.
 - `enabled=False` transforma tudo em no-op (`--allow-concurrent`).
 
@@ -243,8 +253,13 @@ with ProjectLock(prd):
 finally: remove staging
 ```
 
-`_rollback` remove o `prd` parcial (se a troca aconteceu) e renomeia o backup de volta. O
-`DeployError` final cita o erro original e encadeia a causa.
+`_rollback` roda em qualquer exceção entre o primeiro `_rename` e o fim da validação, inclusive
+Ctrl+C: remove o `prd` novo (se a troca aconteceu) e renomeia o backup de volta. Ele descobre em
+que ponto a troca parou olhando o disco (o `backup_path` existe?), porque um Ctrl+C pode chegar
+entre o rename e a atribuição de uma variável de controle. O `DeployError` final cita o erro
+original e encadeia a causa; `KeyboardInterrupt` e `SystemExit` são relançadas como vieram, com um
+`WARNING` `Deploy interrompido; workflows/prd restaurado`. Um processo morto à força (queda de
+energia, `taskkill /F`) não executa o rollback: nesse caso, restaure o backup à mão.
 
 `_new_backup_path` usa `prd_<AAAAMMDD-HHMMSS>` e acrescenta `_2`, `_3`... se já existir (dois
 deploys no mesmo segundo). `list_backups` considera os diretórios `prd_*` de `.deploy_backups/`

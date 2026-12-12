@@ -93,6 +93,8 @@ A saída final: `Deploy concluído: <resumo>. Backup: <caminho>`.
 | `Erro: confirmação necessária; use --yes em execuções não interativas` (código `2`) | A entrada não é um terminal (pipeline, CI). Use `--yes` |
 | `workflows/dev foi alterado após o planejamento...` | Um arquivo de `dev` mudou entre o plano e a aplicação. Rode o deploy de novo |
 | `PermissionError` / `Falha no deploy; workflows/prd restaurado` | Algum processo mantém um arquivo de `prd` aberto (editor, antivírus, Explorer). Feche-o e repita; o framework já tenta a troca 3 vezes |
+| `Operação cancelada pelo usuário.` (código `130`) | Ctrl+C durante o deploy. Se a troca já tinha começado, `prd` volta à versão anterior (`WARNING` `Deploy interrompido; workflows/prd restaurado` no log) |
+| `workflows/prd` sumiu depois de uma queda de energia ou de o processo ser morto à força | O rollback não teve como rodar. A versão anterior está no `prd_*` mais recente de `.deploy_backups/`: copie-a para `workflows\prd` (veja [Restaurar uma versão anterior](#restaurar-uma-versão-anterior)) |
 
 Em automação, **sempre** passe `--yes`. No Windows, uma entrada redirecionada de `NUL`
 (`< NUL`) é tratada como terminal: o comando mostra a pergunta, lê o fim de arquivo como "não" e

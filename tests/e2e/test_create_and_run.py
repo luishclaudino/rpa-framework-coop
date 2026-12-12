@@ -58,6 +58,8 @@ CREDENTIAL_SNIPPET = """\
     log.warning("Credencial em uso: {} | {!r}", cred, cred)
     if context.extra_args == ["--falhar"]:
         raise BusinessError(f"Login recusado para {cred.username} com a senha {cred.password}")
+    if context.extra_args == ["--falhar-tecnico"]:
+        raise ConnectionError(f"401 em http://{cred.username}:{cred.password}@sistema")
 """.replace("<SENHA>", TEST_PASSWORD)
 
 DEPLOY_MARKER = "Versão promovida por deploy (E2E)"
@@ -462,12 +464,22 @@ def test_memory_credential_password_never_reaches_log_or_console(
     success_lines = _log_lines(root)
     failure = _cli(*run, "--", "--falhar", env=memory)
     assert failure.returncode == 3, failure.stderr
+    business_lines = _log_lines(root)
+    # Falha técnica: o traceback anexado ao registro também traria a mensagem com a senha.
+    technical = _cli(*run, "--", "--falhar-tecnico", env=memory)
+    assert technical.returncode == 1, technical.stderr
 
     lines = _log_lines(root)
+    _assert_log_conformant(lines)
+    assert "ConnectionError: 401 em http://ana:****@sistema" in lines
     assert TEST_PASSWORD not in "\n".join(lines)
-    for completed in (success, failure):
+    for completed in (success, failure, technical):
         assert TEST_PASSWORD not in completed.stdout + completed.stderr
-    for run_lines in (success_lines, lines[len(success_lines) :]):
+    for run_lines in (
+        success_lines,
+        business_lines[len(success_lines) :],
+        lines[len(business_lines) :],
+    ):
         messages = [_message(record) for record in _records(run_lines)]
         assert "Credencial obtida: target=rpa3003/e2e_proj/dev/sistema_alvo usuário=ana" in messages
         assert "Login no sistema alvo: usuário=ana senha=****" in messages

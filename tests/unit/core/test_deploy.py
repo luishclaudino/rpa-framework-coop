@@ -399,6 +399,98 @@ def test_invalid_structure_after_swap_rolls_back(
     assert _snapshot(project / "workflows" / "prd") == before
 
 
+@pytest.mark.parametrize(
+    ("rename_call", "after"),
+    [
+        pytest.param(1, True, id="prd-ja-movido-para-o-backup"),
+        pytest.param(2, False, id="entre-os-dois-renames"),
+        pytest.param(2, True, id="prd-novo-ja-no-lugar"),
+    ],
+)
+def test_interruption_during_swap_restores_prd(
+    project: Path, monkeypatch: pytest.MonkeyPatch, rename_call: int, after: bool
+) -> None:
+    """Ctrl+C em qualquer ponto da troca não pode deixar o projeto sem `workflows/prd`."""
+    before = _snapshot(project / "workflows" / "prd")
+    _modify_dev(project)
+    plan = plan_deploy(project)
+    original_rename = os.rename
+    calls = {"count": 0}
+
+    def interrupted_rename(source: Path, destination: Path) -> None:
+        calls["count"] += 1
+        if calls["count"] != rename_call:
+            original_rename(source, destination)
+            return
+        if after:
+            original_rename(source, destination)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(deploy_module.os, "rename", interrupted_rename)
+    with pytest.raises(KeyboardInterrupt):
+        apply_deploy(plan)
+    assert _snapshot(project / "workflows" / "prd") == before
+    assert list_backups(project) == []
+    assert not list((project / "workflows").glob(".prd_staging_*"))
+    assert not list(project.glob(".rpa3003_*.lock"))
+
+
+def test_prd_still_in_place_is_never_removed_by_the_rollback(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sem backup, o `prd` em disco é o original, mesmo que o staging tenha sumido."""
+    monkeypatch.setattr(deploy_module, "RENAME_RETRY_DELAY_S", 0)
+    before = _snapshot(project / "workflows" / "prd")
+    _modify_dev(project)
+
+    def blocked_rename(source: Path, destination: Path) -> None:
+        for staging in (project / "workflows").glob(".prd_staging_*"):
+            shutil.rmtree(staging)
+        raise PermissionError("arquivo em uso")
+
+    monkeypatch.setattr(deploy_module.os, "rename", blocked_rename)
+    with pytest.raises(DeployError, match="workflows/prd restaurado"):
+        apply_deploy(plan_deploy(project))
+    assert _snapshot(project / "workflows" / "prd") == before
+
+
+def test_interruption_during_validation_restores_prd(
+    project: Path, monkeypatch: pytest.MonkeyPatch, read_log_lines: ReadLines
+) -> None:
+    setup_logging(project / "logs", console=False)
+    before = _snapshot(project / "workflows" / "prd")
+    _modify_dev(project)
+    plan = plan_deploy(project)
+
+    def interrupted(root: Path) -> list[str]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(deploy_module, "validate_project_structure", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        apply_deploy(plan)
+    assert _snapshot(project / "workflows" / "prd") == before
+    assert list_backups(project) == []
+    lines = read_log_lines(project / "logs")
+    assert any("[WARNING]" in x and "workflows/prd restaurado" in x for x in lines)
+
+
+def test_unexpected_error_after_swap_rolls_back(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _snapshot(project / "workflows" / "prd")
+    _modify_dev(project)
+    plan = plan_deploy(project)
+
+    def broken(root: Path) -> list[str]:
+        raise RecursionError("main.py aninhado demais")
+
+    monkeypatch.setattr(deploy_module, "validate_project_structure", broken)
+    with pytest.raises(DeployError, match="workflows/prd restaurado") as info:
+        apply_deploy(plan)
+    assert isinstance(info.value.__cause__, RecursionError)
+    assert _snapshot(project / "workflows" / "prd") == before
+
+
 def test_missing_prd_dir_is_rolled_back_when_init_absent(make_project: MakeProject) -> None:
     root = make_project()
     shutil.rmtree(root / "workflows" / "prd")

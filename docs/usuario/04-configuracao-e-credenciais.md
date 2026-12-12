@@ -213,7 +213,8 @@ Para usar outro cofre (HashiCorp Vault, por exemplo), implemente um `CredentialP
 - Leia a credencial perto do uso e não a guarde em `context.shared` nem em arquivo.
 - Digite senhas com `sensitive=True` (`Browser.type_text`, `DesktopBot.type_text`).
 - Não interpole a senha em mensagens: `raise RPASystemError(f"Login falhou com {cred.password}")`
-  vaza a senha na última linha do traceback, que não é mascarada.
+  deixa a senha em `context.error`, e ela pode sair num e-mail do `on_error.py` (o mascaramento
+  vale só para o log).
 - Para guardar um dado sensível em disco (um token de sessão, por exemplo), use
   `crypt_utils.dpapi_protect` (vinculado ao usuário do Windows) ou Fernet com chave vinda de uma
   credencial.

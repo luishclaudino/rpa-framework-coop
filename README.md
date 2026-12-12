@@ -333,9 +333,10 @@ Formato fixo, igual no console (`stderr`) e no arquivo:
   (`selenium`, `urllib3`, `pywinauto`, `PIL`, `pdfminer`) seguem `RPA3003_STDLIB_LOG_LEVEL`
   (padrão `WARNING`). `RPA3003_CONSOLE_LOG=false` desliga o console.
 - **Segredos:** senhas lidas por `get_credential` e textos digitados com `sensitive=True` aparecem
-  como `****`. O mascaramento vale para a mensagem do registro, não para o traceback anexado:
-  nunca coloque a senha na mensagem de uma exceção (`raise RPASystemError(f"... {cred.password}")`),
-  porque a última linha do traceback a exibiria. Um `BusinessError` não gera traceback.
+  como `****`, na mensagem do registro e no traceback anexado. Mesmo assim, nunca coloque a
+  senha na mensagem de uma exceção (`raise RPASystemError(f"... {cred.password}")`): o
+  mascaramento só vale para o log, e `context.error` mantém o texto original (um e-mail montado
+  no `on_error.py`, por exemplo, levaria a senha).
 - Comandos do CLI que não executam projeto (`create`, `list`, `validate`, `templates`, `cred`)
   registram apenas no console. O `deploy` grava no log do projeto (auditoria).
 
@@ -560,6 +561,10 @@ removem ao final. Se `rpa3003/demo/dev/portal` já existir, o teste é ignorado 
 | Camadas de `utils` (ADR-01 × §8.2.4/§8.2.5) | `json_utils` e `csv_utils` não importam `txt_utils` | A ADR-01, mais restritiva, só permite importar `filesystem_utils` (e `pdf_utils → images_utils`); um teste verifica as camadas via `ast`. |
 | OBJ-04 e checklist §13.3 ("toda linha de log casa com a regex") | Os testes E2E exigem a regex de §10.2 em 100% das linhas que não são traceback; linhas fora dela só são aceitas como traceback iniciado por `Traceback (most recent call last):` logo após um registro `ERROR`/`CRITICAL` | O §10.1 anexa o traceback de `logger.exception()` após a linha do registro, e o RF-013 restringe o critério às "linhas não-traceback". Nas execuções bem-sucedidas, o teste exige a regex em 100% das linhas, sem exceção. |
 | RF-054 (instalação com Python 3.11) | O teste automatizado simula o 3.11 com `pip install --python-version 3.11 --dry-run` sobre a wheel | A suíte roda num único interpretador (3.12+). A recusa do pip vem do mesmo `Requires-Python: >=3.12`. Na Sprint 6, `pip install .` com um Python 3.11.18 real também falhou com `requires a different Python: 3.11.18 not in '>=3.12'`. |
+| Mascaramento de segredos (RF-017, §10.5) | O traceback anexado ao registro também é mascarado, não só a mensagem. Quando ele expõe um segredo, o patcher o formata com o `traceback` da biblioteca padrão, mascara e anexa à mensagem (`record["exception"]` vira `None`); sem segredo, o traceback continua com o loguru | Uma exceção técnica com a senha na mensagem a gravava na última linha do traceback (QA-M21 da auditoria de 12/12/2026). |
+| `ProjectLock.acquire` (§8.1.9) | Um lock sem JSON válido só é considerado obsoleto depois de cerca de 1 s nesse estado, e o dono é relido antes da remoção. Se a remoção falhar 3 vezes, `RPASystemError` | O arquivo fica vazio entre a criação e a gravação do JSON. Removê-lo nesse intervalo permitia duas execuções simultâneas ou um `PermissionError` bruto (QA-M02). |
+| Rollback do `apply_deploy` (RF-055, §8.1.10) | Vale para qualquer exceção durante a troca, inclusive `KeyboardInterrupt` e `SystemExit`, que são relançadas depois da restauração | Um Ctrl+C entre os dois renames deixava o projeto sem `workflows/prd` (QA-M01). |
+| `filesystem_utils.move_file` (RF-034) | Com `overwrite=True` e destino existente, usa `os.replace` (ou uma cópia temporária ao lado do destino, entre volumes) no lugar de apagar o destino e chamar `shutil.move` | Uma falha na movimentação perdia o arquivo de destino (QA-M11). |
 
 ## 15. Códigos de saída
 

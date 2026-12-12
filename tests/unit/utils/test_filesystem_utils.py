@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
@@ -197,6 +198,92 @@ def test_move_file_wraps_os_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(fs.shutil, "move", boom)
     with pytest.raises(FileOperationError, match="Falha ao mover"):
         fs.move_file(src, tmp_path / "b.txt")
+
+
+def test_move_file_keeps_the_destination_when_the_source_is_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = _write(tmp_path / "a.txt", "novo")
+    existing = _write(tmp_path / "b.txt", "antigo")
+    attempts: list[object] = []
+
+    def in_use(*args: object, **kwargs: object) -> None:
+        attempts.append(args)
+        raise PermissionError(13, "Arquivo em uso")
+
+    monkeypatch.setattr(fs, "_ATOMIC_RETRY_DELAY_S", 0)
+    monkeypatch.setattr(fs.os, "replace", in_use)
+    monkeypatch.setattr(fs.shutil, "move", in_use)
+    with pytest.raises(FileOperationError, match="Falha ao mover"):
+        fs.move_file(src, existing, overwrite=True)
+
+    assert existing.read_text(encoding="utf-8") == "antigo"
+    assert src.read_text(encoding="utf-8") == "novo"
+    assert len(attempts) == fs._ATOMIC_RETRIES
+
+
+@pytest.mark.windows
+def test_move_file_with_source_open_keeps_the_destination_on_windows(tmp_path: Path) -> None:
+    src = _write(tmp_path / "a.txt", "novo")
+    existing = _write(tmp_path / "b.txt", "antigo")
+    with src.open("rb"), pytest.raises(FileOperationError, match="Falha ao mover"):
+        fs.move_file(src, existing, overwrite=True)
+    assert existing.read_text(encoding="utf-8") == "antigo"
+    assert src.read_text(encoding="utf-8") == "novo"
+
+
+def _other_volume(monkeypatch: pytest.MonkeyPatch, source: Path) -> None:
+    """Simula `source` em outro volume: `os.replace` a partir dele falha com EXDEV."""
+    original = os.replace
+
+    def replace(src: Path, dst: Path) -> None:
+        if Path(src) == source:
+            raise OSError(errno.EXDEV, "Volumes diferentes")
+        original(src, dst)
+
+    monkeypatch.setattr(fs.os, "replace", replace)
+
+
+def test_move_file_replaces_across_volumes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = _write(tmp_path / "a.txt", "novo")
+    existing = _write(tmp_path / "d" / "b.txt", "antigo")
+    _other_volume(monkeypatch, src)
+    assert fs.move_file(src, existing, overwrite=True) == existing
+    assert existing.read_text(encoding="utf-8") == "novo"
+    assert not src.exists()
+    assert [item.name for item in existing.parent.iterdir()] == ["b.txt"]
+
+
+def test_move_file_across_volumes_with_source_in_use_keeps_the_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = _write(tmp_path / "a.txt", "novo")
+    existing = _write(tmp_path / "d" / "b.txt", "antigo")
+    _other_volume(monkeypatch, src)
+    monkeypatch.setattr(fs, "is_file_locked", lambda path: True)
+    with pytest.raises(FileOperationError, match="Arquivo em uso por outro processo"):
+        fs.move_file(src, existing, overwrite=True)
+    assert existing.read_text(encoding="utf-8") == "antigo"
+    assert src.exists()
+
+
+def test_move_file_across_volumes_failure_keeps_the_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = _write(tmp_path / "a.txt", "novo")
+    existing = _write(tmp_path / "d" / "b.txt", "antigo")
+    _other_volume(monkeypatch, src)
+
+    def disk_full(source: Path, destination: Path) -> None:
+        Path(destination).write_text("parcial", encoding="utf-8")
+        raise OSError(28, "Sem espaço")
+
+    monkeypatch.setattr(fs.shutil, "copy2", disk_full)
+    with pytest.raises(FileOperationError, match="Sem espaço"):
+        fs.move_file(src, existing, overwrite=True)
+    assert existing.read_text(encoding="utf-8") == "antigo"
+    assert src.exists()
+    assert [item.name for item in existing.parent.iterdir()] == ["b.txt"]
 
 
 def test_delete_file_read_only_and_missing(tmp_path: Path) -> None:

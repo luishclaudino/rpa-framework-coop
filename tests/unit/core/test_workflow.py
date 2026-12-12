@@ -1127,7 +1127,10 @@ def test_lock_with_live_pid_and_different_create_time_is_stale(tmp_path: Path) -
 
 
 @pytest.mark.parametrize("content", ["{inválido", "[]", '{"pid": "x"}', '{"pid": true}', ""])
-def test_invalid_lock_content_is_stale(tmp_path: Path, content: str) -> None:
+def test_invalid_lock_content_is_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    monkeypatch.setattr(workflow_module, "_LOCK_READ_DELAY_S", 0)
     path = tmp_path / "x.lock"
     path.write_text(content, encoding="utf-8")
     with ProjectLock(path):
@@ -1180,9 +1183,92 @@ def test_lock_lost_race_after_stale_removal(
     def always_exists(*args: object, **kwargs: object) -> int:
         raise FileExistsError(str(path))
 
+    monkeypatch.setattr(workflow_module, "_LOCK_READ_DELAY_S", 0)
     monkeypatch.setattr(workflow_module.os, "open", always_exists)
     with pytest.raises(ProjectLockedError, match=r"pid=\?"):
         ProjectLock(path).acquire()
+
+
+def test_lock_still_being_written_by_other_process_is_respected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Outro processo criou o arquivo e ainda não gravou o JSON: o lock não é obsoleto."""
+    path = tmp_path / "x.lock"
+    path.touch()
+
+    def owner_finishes_writing(seconds: float) -> None:
+        _write_lock(path, os.getpid(), psutil.Process().create_time())
+
+    monkeypatch.setattr(workflow_module.time, "sleep", owner_finishes_writing)
+    with pytest.raises(ProjectLockedError, match=rf"pid={os.getpid()}"):
+        ProjectLock(path).acquire()
+    assert json.loads(path.read_text(encoding="utf-8"))["user"] == "svc_rpa"
+
+
+def test_stale_lock_replaced_by_other_process_is_not_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dois processos veem o mesmo lock obsoleto: quem chega depois respeita o lock novo."""
+    path = tmp_path / "x.lock"
+    _write_lock(path, _dead_pid())
+    original = workflow_module._owner_alive
+
+    def other_process_recovers_first(owner: workflow_module._LockOwner) -> bool:
+        alive = original(owner)
+        _write_lock(path, os.getpid(), psutil.Process().create_time())
+        return alive
+
+    monkeypatch.setattr(workflow_module, "_owner_alive", other_process_recovers_first)
+    with pytest.raises(ProjectLockedError, match=rf"pid={os.getpid()}"):
+        ProjectLock(path).acquire()
+    assert json.loads(path.read_text(encoding="utf-8"))["user"] == "svc_rpa"
+
+
+def test_stale_lock_in_use_by_the_process_that_recovers_it_is_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No Windows, remover um arquivo aberto por outro processo lança PermissionError."""
+    path = tmp_path / "x.lock"
+    _write_lock(path, _dead_pid())
+
+    def in_use(self: Path, missing_ok: bool = False) -> None:
+        _write_lock(path, os.getpid(), psutil.Process().create_time())
+        raise PermissionError(13, "arquivo em uso", str(self))
+
+    monkeypatch.setattr(workflow_module, "_LOCK_REMOVE_DELAY_S", 0)
+    monkeypatch.setattr(Path, "unlink", in_use)
+    with pytest.raises(ProjectLockedError, match=rf"pid={os.getpid()}"):
+        ProjectLock(path).acquire()
+
+
+def test_stale_lock_that_cannot_be_removed_is_system_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sem permissão para remover (ex.: lock de outra conta), o erro não é 'já em execução'."""
+    path = tmp_path / "x.lock"
+    _write_lock(path, _dead_pid())
+
+    def denied(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(13, "acesso negado", str(self))
+
+    monkeypatch.setattr(workflow_module, "_LOCK_REMOVE_DELAY_S", 0)
+    monkeypatch.setattr(Path, "unlink", denied)
+    with pytest.raises(RPASystemError, match="Não foi possível remover o lock obsoleto"):
+        ProjectLock(path).acquire()
+    assert path.exists()
+
+
+def test_lock_released_while_being_evaluated_is_acquired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_log_lines: ReadLines
+) -> None:
+    """O dono termina entre a criação recusada e a leitura: não havia lock obsoleto."""
+    setup_logging(tmp_path / "logs", console=False)
+    path = tmp_path / "x.lock"
+    path.touch()
+    monkeypatch.setattr(workflow_module.time, "sleep", lambda seconds: path.unlink())
+    with ProjectLock(path):
+        assert json.loads(path.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not any("Lock obsoleto" in line for line in read_log_lines(tmp_path / "logs"))
 
 
 def test_lock_creation_os_error_is_system_error(

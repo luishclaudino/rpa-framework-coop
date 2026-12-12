@@ -196,7 +196,8 @@ projects/<nome>/
   RPASystemError("API do sistema X indisponível") from exc`.
 - Aplique `@retry` na **menor operação idempotente** (exportar o arquivo, consultar a API), não
   no step inteiro nem no login.
-- **Nunca** coloque segredos em mensagens de exceção: o traceback do log não é mascarado.
+- **Nunca** coloque segredos em mensagens de exceção: o log é mascarado, mas `context.error` não
+  (um e-mail do `on_error.py` levaria a senha).
 
 ### Logging
 

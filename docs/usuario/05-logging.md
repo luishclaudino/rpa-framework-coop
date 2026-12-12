@@ -122,7 +122,7 @@ def run(context: ExecutionContext) -> None:
 
 ## Mascaramento de segredos
 
-São substituídos por `****` em qualquer mensagem de log:
+São substituídos por `****` em qualquer mensagem de log e no traceback anexado:
 
 - a senha lida por `get_credential`;
 - textos digitados com `sensitive=True` em `Browser.type_text` e `DesktopBot.type_text`;
@@ -136,10 +136,10 @@ from rpa_3003.core.logger import register_secret
 register_secret(token)   # valores com menos de 4 caracteres são ignorados
 ```
 
-Limitação importante: o mascaramento vale para a **mensagem** do registro, não para o traceback
-anexado. Se uma exceção tiver a senha na mensagem (`raise RPASystemError(f"... {cred.password}")`),
-a última linha do traceback a exibirá. Um `BusinessError` não gera traceback. Nunca coloque
-segredos em mensagens de exceção.
+Limitação importante: o mascaramento só vale para o **log** e só para os segredos registrados.
+Se uma exceção tiver a senha na mensagem (`raise RPASystemError(f"... {cred.password}")`), ela
+continua em `context.error` e pode sair num e-mail do `on_error.py`. Nunca coloque segredos em
+mensagens de exceção.
 
 ## Diagnóstico de uma falha pelo log
 
